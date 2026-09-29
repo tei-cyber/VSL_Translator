@@ -1,0 +1,44 @@
+# ============================================================
+# VSL Hand Gesture Recognition — Training pipeline requirements
+# Target: Lenovo Legion 5 (RTX 3070m, Linux/Arch)
+# ============================================================
+
+# --- Deep learning (training) ---
+# tensorflow[and-cuda] pulls in matching CUDA/cuDNN wheels automatically on Linux.
+# Native Windows GPU support ended after TF 2.10 — if you ever train on Windows
+# instead of Arch, you'd need WSL2 or pin tensorflow<2.11.
+tensorflow[and-cuda]==2.18.0
+tensorflow-model-optimization==0.8.0   # INT8 PTQ / QAT for the edge model
+
+# --- Computer vision ---
+opencv-contrib-python==4.10.0.84   # contrib build: legacy tracking API (CamShift), extra modules
+mediapipe==0.10.18                 # fallback hand landmark model
+
+# --- Classic geometry / contour math support ---
+imutils==0.5.4                     # convenience wrappers around contour/ROI ops
+scikit-image==0.24.0               # useful for K-curvature / boundary signal processing
+
+# --- Data & numerics ---
+numpy==1.26.4                      # pin <2.0: mediapipe/TF/opencv-contrib compatibility as of TF 2.18
+pandas==2.2.3
+scipy==1.14.1
+scikit-learn==1.5.2
+
+# --- Dataset augmentation ---
+albumentations==1.4.21
+Pillow==11.0.0
+
+# --- Edge deployment / model conversion ---
+# openvino-dev is discontinued — the runtime package now includes OVC (model converter).
+openvino==2024.6.0
+
+# --- Visualization & experiment tracking ---
+matplotlib==3.9.2
+seaborn==0.13.2
+tensorboard==2.18.0
+
+# --- Utilities ---
+tqdm==4.67.1
+PyYAML==6.0.2
+h5py==3.12.1
+jupyterlab==4.3.2
