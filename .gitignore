@@ -1,3 +1,9 @@
 venv/
 .venv/
 env/
+datasets/
+export_server/
+palm_edge/
+palm_data_cache/
+export_edge/
+palm_server
