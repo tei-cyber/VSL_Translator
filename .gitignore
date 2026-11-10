@@ -7,3 +7,6 @@ palm_edge/
 palm_data_cache/
 export_edge/
 palm_server
+archive_for_old_code/
+__pycache__/
+*.pt
