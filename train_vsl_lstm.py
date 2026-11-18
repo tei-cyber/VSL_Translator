@@ -26,6 +26,7 @@ import sys
 from pathlib import Path
 
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
+os.environ.setdefault("TF_FORCE_GPU_ALLOW_GROWTH", "true")   # set BEFORE TensorFlow starts (memory growth)
 import numpy as np
 import pandas as pd
 import tensorflow as tf
@@ -54,8 +55,49 @@ def build_model(n_classes, units=96, dropout=0.3, batch=None, unroll=False):
     return keras.Model(inp, out, name="vsl_bilstm_attention")
 
 
+class PosEmb(layers.Layer):
+    """Learned position embedding added to every frame, so the model knows the order of the frames."""
+    def __init__(self, seq_len, d, **kw):
+        super().__init__(**kw)
+        self.seq_len, self.d = seq_len, d
+
+    def build(self, input_shape):
+        self.pe = self.add_weight(name="pos", shape=(1, self.seq_len, self.d), initializer="random_normal")
+        super().build(input_shape)
+
+    def call(self, x):
+        return x + self.pe
+
+
+def build_transformer(n_classes, dropout=0.1, batch=None, d=128, heads=4, blocks=2, ff=256):
+    """Transformer encoder over the frames: projection, position embedding, self-attention blocks, pooling."""
+    seq, feat = vf.SEQ_LEN, vf.FEAT
+    inp = keras.Input((seq, feat), batch_size=batch, name="landmark_sequence")
+    x = layers.Dense(d, name="proj")(inp)
+    x = PosEmb(seq, d, name="pos")(x)
+    for b in range(blocks):
+        a = layers.MultiHeadAttention(num_heads=heads, key_dim=d // heads, dropout=dropout, name=f"mha{b}")(x, x)
+        x = layers.LayerNormalization(name=f"ln_a{b}")(x + layers.Dropout(dropout)(a))
+        f = layers.Dense(ff, activation="relu", name=f"ff1_{b}")(x)
+        f = layers.Dense(d, name=f"ff2_{b}")(f)
+        x = layers.LayerNormalization(name=f"ln_f{b}")(x + layers.Dropout(dropout)(f))
+    x = layers.GlobalAveragePooling1D(name="pool")(x)
+    x = layers.Dropout(0.3)(x)
+    x = layers.Dense(128, activation="relu")(x)
+    x = layers.Dropout(0.3)(x)
+    out = layers.Dense(n_classes, activation="softmax", name="word")(x)
+    return keras.Model(inp, out, name="vsl_transformer")
+
+
+def make_model(kind, n_classes, units=96, batch=None, unroll=False):
+    """kind = 'bilstm' (default) or 'transformer'. Both take the same features and produce the same outputs."""
+    if kind == "transformer":
+        return build_transformer(n_classes, batch=batch)
+    return build_model(n_classes, units=units, batch=batch, unroll=unroll)
+
+
 # ----------------------------------------------------------------------------- augmentation
-MIRROR_SIGN_TF = tf.constant(vf.MIRROR_SIGN)
+MIRROR_SIGN_TF = tf.constant(vf.MIRROR_SIGN) if vf.MIRROR_SIGN is not None else None
 
 
 def mirror_tf(x):
@@ -65,11 +107,18 @@ def mirror_tf(x):
     return tf.reshape(x, (vf.SEQ_LEN, vf.FEAT))
 
 
+FRAME_DROP = 0.0   # set from --frame-drop: probability of hiding each frame during training
+
+
 def augment(x, y, n_classes, mirror=False, scale_jitter=0.1, noise_std=0.01, smoothing=0.0):
     # Mirror is OFF by default: it turns "move left" into "move right", so it changes the meaning
     # of direction words. Turn it on only if your words are not left/right-specific.
     if mirror:
         x = tf.cond(tf.random.uniform([]) < 0.5, lambda: mirror_tf(x), lambda: x)
+    if FRAME_DROP > 0:
+        # hide random frames (zeros = "no hand"), like the GISLR notebook's 25% frame masking
+        keep = tf.cast(tf.random.uniform([vf.SEQ_LEN, 1]) >= FRAME_DROP, tf.float32)
+        x = x * keep
     x = x * tf.random.uniform([], 1 - scale_jitter, 1 + scale_jitter)
     x = x + tf.random.normal(tf.shape(x), 0.0, noise_std)
     if smoothing > 0:
@@ -178,6 +227,8 @@ def main():
     ap.add_argument("--batch", type=int, default=64)
     ap.add_argument("--lr", type=float, default=1e-3)
     ap.add_argument("--units", type=int, default=96, help="LSTM units per direction")
+    ap.add_argument("--model", choices=["bilstm", "transformer"], default="bilstm",
+                    help="bilstm (the baseline) or transformer (same features, same split)")
     ap.add_argument("--val-pct", type=float, default=15.0, help="percent of TRAIN videos held out for validation")
     ap.add_argument("--no-augment", action="store_true", help="turn off scale/noise augmentation")
     ap.add_argument("--mirror-aug", action="store_true",
@@ -188,7 +239,27 @@ def main():
     ap.add_argument("--nosign", default=None,
                     help="nosign.npz from build_no_sign.py: adds the 'no_sign' class (resting / not signing)")
     ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--require-gpu", action="store_true", help="stop if TensorFlow cannot see the GPU")
+    ap.add_argument("--frame-drop", type=float, default=0.0,
+                    help="hide this share of frames at random during training (try 0.25). 0 = off")
+    ap.add_argument("--nosign-max", type=int, default=0,
+                    help="cap the no_sign TRAIN sequences at this many (random). 0 = use all. "
+                         "Set near the word training total so resting does not dominate. Val/test are not capped.")
     a = ap.parse_args()
+    global FRAME_DROP
+    FRAME_DROP = a.frame_drop
+    if FRAME_DROP:
+        print(f"frame masking during training: {FRAME_DROP:.0%} of frames hidden at random")
+
+    gpus = tf.config.list_physical_devices("GPU")
+    if gpus:
+        print(f"TensorFlow GPU: {gpus[0].name} (memory growth on)")
+    else:
+        msg = ("TensorFlow sees NO GPU, so training runs on CPU. Usually the CUDA/cuDNN versions do not match "
+               "TensorFlow 2.15 (needs CUDA 12.2 and cuDNN 8.9). See the GPU notes.")
+        if a.require_gpu:
+            sys.exit(msg)
+        print("WARNING:", msg)
 
     tf.keras.utils.set_random_seed(a.seed)
     data_path = Path(a.data) / "dataset.npz"
@@ -200,7 +271,11 @@ def main():
     classes = json.loads((Path(a.data) / "labels.json").read_text(encoding="utf-8"))
     ns = None
     if a.nosign:
-        ns = np.load(a.nosign)
+        ns = dict(np.load(a.nosign))
+        if a.nosign_max and len(ns["X_train"]) > a.nosign_max:
+            keep = np.random.default_rng(a.seed).choice(len(ns["X_train"]), a.nosign_max, replace=False)
+            ns["X_train"] = ns["X_train"][keep]
+            print(f"no_sign train capped to {a.nosign_max} sequences (random)")
         classes = classes + ["no_sign"]
     n = len(classes)
     ns_idx = n - 1 if ns is not None else None
@@ -237,7 +312,7 @@ def main():
     cw_vals = compute_class_weight("balanced", classes=present, y=ya)
     class_weight = {int(c): float(w) for c, w in zip(present, cw_vals)}
 
-    model = build_model(n, units=a.units)
+    model = make_model(a.model, n, units=a.units)
     monitor = compile_model(model, a.lr, a.label_smoothing)
     model.summary()
 
@@ -272,7 +347,7 @@ def main():
     # ---- export
     model.save(work / "vsl_model.keras")
     # same weights, but batch 1 and unrolled LSTM so the TFLite converter gets static shapes
-    export_model = build_model(n, units=a.units, batch=1, unroll=True)
+    export_model = make_model(a.model, n, units=a.units, batch=1, unroll=True)
     export_model.set_weights(model.get_weights())
     fp32 = tf.lite.TFLiteConverter.from_keras_model(export_model).convert()
     (work / "vsl_model_fp32.tflite").write_bytes(fp32)
@@ -300,11 +375,12 @@ def main():
 
     (work / "labels.json").write_text(json.dumps(classes, ensure_ascii=False, indent=2), encoding="utf-8")
     (work / "inference_config.json").write_text(json.dumps(dict(
-        model="vsl_model_fp16.tflite (or fp32)",
+        files="vsl_model_fp16.tflite (or fp32)",
         input_shape=[1, vf.SEQ_LEN, vf.FEAT],
-        feature="per frame: 2 hand slots (0 = Left, 1 = Right) x 66 numbers: 63 wrist-centred shape values "
-                "(scale-normalised), 2 wrist position values (x-0.5, y-0.5), 1 present flag; "
-                "missing hand = all zeros (vsl_features.hand_block)",
+        feature=("v2 body-aware: hands + contact + upper body + face touch points + head/torso, positions relative "
+                 "to the neck in shoulder widths (vsl_features_v2.py)" if vf.IS_V2 else
+                 "v1 hands only: 2 hand slots x 66 values (vsl_features_v1.py)"),
+        model=a.model,
         sampling=f"{vf.SEQ_LEN} evenly spaced frames per video (vsl_features.sample_indices)",
         labels="labels.json", output="softmax over labels"), indent=2, ensure_ascii=False), encoding="utf-8")
     (work / "report" / "summary.json").write_text(json.dumps(summary, indent=2, default=str), encoding="utf-8")

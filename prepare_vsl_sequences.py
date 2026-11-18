@@ -4,7 +4,7 @@ prepare_vsl_sequences.py -- build landmark sequences for the VSL word model.
 
     python prepare_vsl_sequences.py --dataset datasets --num-words 50
 
-Reads:  datasets/positives/vsl_v2/processed/processed/frame_splited/{train,test}/<word>/<video>/
+Reads:  datasets/data/vsl_v2/processed/processed/frame_splited/{train,test}/<word>/<video>/
         A <video> is a folder of frames or a video file; both are handled.
 Writes: vsl_seq/dataset.npz   X_train (N,32,126), y_train, vid_train, X_test, y_test, vid_test
         vsl_seq/labels.json   word list (index = label)
@@ -30,7 +30,7 @@ import vsl_features as vf
 
 IMG_EXTS = {".jpg", ".jpeg", ".png", ".bmp"}
 VID_EXTS = {".mp4", ".avi", ".mov", ".mkv", ".webm"}
-FRAME_REL = Path("positives/vsl_v2/processed/processed/frame_splited")
+FRAME_REL = Path("data/vsl_v2/processed/processed/frame_splited")
 
 
 def md5(s):
@@ -53,57 +53,20 @@ def word_units(word_dir):
     return units
 
 
-def video_sequence(unit, detector):
-    """Returns (seq (32,126) float32, hand_visible_ratio) or (None, 0.0) if nothing could be read."""
-    kind, path, imgs = unit
-    if kind == "frames":
-        n = len(imgs)
-        if n == 0:
-            return None, 0.0
-        idx = vf.sample_indices(n)
-        frames = {int(i): cv2.imread(str(imgs[i])) for i in np.unique(idx)}
-    else:
-        cap = cv2.VideoCapture(str(path))
-        n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-        frames = {}
-        if n > 0:
-            idx = vf.sample_indices(n)
-            want = set(int(i) for i in np.unique(idx))
-            i = 0
-            while i <= max(want):
-                ok, f = cap.read()
-                if not ok:
-                    break
-                if i in want:
-                    frames[i] = f
-                i += 1
-        else:                                  # unknown length: decode everything once
-            allf = []
-            ok, f = cap.read()
-            while ok:
-                allf.append(f)
-                ok, f = cap.read()
-            n = len(allf)
-            if n:
-                idx = vf.sample_indices(n)
-                frames = {int(i): allf[i] for i in np.unique(idx)}
-        cap.release()
-    if n == 0 or not frames:
+def video_sequence(unit, extractor):
+    """Returns (seq (SEQ_LEN, FEAT) float32, hand_visible_ratio) or (None, 0.0) if the clip has too few real frames."""
+    frames = vf.clip_frames(unit[1])          # non-blank frames only (drops colour overlays)
+    n = len(frames)
+    if n < 8:
         return None, 0.0
-
     idx = vf.sample_indices(n)
     seq = np.zeros((vf.SEQ_LEN, vf.FEAT), np.float32)
-    got = hits = 0
+    hits = 0
     for t, i in enumerate(idx):
-        bgr = frames.get(int(i))
-        if bgr is None:                        # decode failure: this step stays all-zero
-            continue
-        got += 1
-        hands = detector(vf.to_rgb_small(bgr))
-        if hands:
-            hits += 1
-        seq[t] = vf.frame_vector(hands)
-    return seq, hits / max(got, 1)
+        vec, seen = extractor(vf.to_rgb_small(frames[int(i)]))
+        hits += int(seen)
+        seq[t] = vec
+    return seq, hits / len(idx)
 
 
 def main():
@@ -148,8 +111,8 @@ def main():
     (out / "labels.json").write_text(json.dumps(classes, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"Words: {len(classes)} (train videos per word: {min(counts[w] for w in top)}..{max(counts[w] for w in top)})")
 
-    det = vf.LandmarkDetector(a.det_conf)
-    print(f"Hand detector: {'legacy mp.solutions' if det.legacy else 'Tasks API'}")
+    det = vf.make_extractor(a.det_conf)
+    print(f"Features: {'v2 (body-aware, %d values, %d frames)' % (vf.FEAT, vf.SEQ_LEN) if vf.IS_V2 else 'v1 (hands only, %d values, %d frames)' % (vf.FEAT, vf.SEQ_LEN)}")
 
     data = {s: dict(X=[], y=[], vid=[]) for s in ["train", "val", "test"]}
     rows = []

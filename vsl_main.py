@@ -61,20 +61,39 @@ class WordModel:
         return [(self.labels[i], float(p[i])) for i in top]
 
 
+def pick_device(requested):
+    """'auto' = the first NVIDIA GPU if PyTorch can see one, else CPU. Prints what it chose and why."""
+    import torch
+    if requested == "auto":
+        requested = "cuda:0" if torch.cuda.is_available() else "cpu"
+    if requested.startswith("cuda") and not torch.cuda.is_available():
+        sys.exit("You asked for the GPU, but PyTorch cannot see CUDA. Check: "
+                 "python -c \"import torch; print(torch.__version__, torch.version.cuda, torch.cuda.is_available())\"")
+    if requested.startswith("cuda"):
+        print(f"YOLO device: {requested} ({torch.cuda.get_device_name(0)})")
+    else:
+        print("YOLO device: cpu (no GPU visible to PyTorch)")
+    return requested
+
+
 class Skeleton:
     """YOLO11-pose wrapper. Keeps the most confident person and returns 17 COCO keypoints."""
 
-    def __init__(self, weights, conf):
+    def __init__(self, weights, conf, device="auto"):
         from ultralytics import YOLO
         self.model = YOLO(weights)
         self.conf = conf
+        self.device = pick_device(device)
+        self.model(np.zeros((320, 320, 3), np.uint8), verbose=False, device=self.device)   # warm-up
 
     def __call__(self, bgr):
-        res = self.model(bgr, verbose=False, conf=self.conf)[0]
+        res = self.model(bgr, verbose=False, conf=self.conf, device=self.device)[0]
         if res.keypoints is None or len(res.keypoints) == 0:
             return None
         i = int(np.argmax(res.boxes.conf.cpu().numpy()))
         xy = res.keypoints.xy[i].cpu().numpy()
+        if len(xy) != 17:
+            sys.exit(f"Pose model returned {len(xy)} keypoints; the skeleton drawing expects the 17 COCO points.")
         kc = res.keypoints.conf[i].cpu().numpy() if res.keypoints.conf is not None else np.ones(len(xy))
         return xy, kc
 
@@ -142,12 +161,17 @@ def main():
     ap.add_argument("--source", default="0", help="camera index (0) or a video file path")
     ap.add_argument("--yolo", default="yolo11m-pose.pt", help="YOLO11-pose weights (downloads once)")
     ap.add_argument("--yolo-conf", type=float, default=0.4)
+    ap.add_argument("--device", default="auto", help="auto | cuda:0 | cpu  (YOLO runs on this device)")
     ap.add_argument("--word-model", default="vsl_lstm/vsl_model_fp32.tflite")
     ap.add_argument("--labels", default="vsl_lstm/labels.json")
     ap.add_argument("--no-words", action="store_true", help="skeleton and hands only")
     ap.add_argument("--window", type=int, default=60, help="frames kept in the rolling window (resampled to 32)")
     ap.add_argument("--conf", type=float, default=0.5, help="show a word only above this probability")
     ap.add_argument("--hand-conf", type=float, default=0.5)
+    ap.add_argument("--track-conf", type=float, default=0.5,
+                    help="tracker confidence to keep following a hand. Raise (0.7) if it drifts near the face or other hand")
+    ap.add_argument("--hand-tracking", action="store_true",
+                    help="follow hands between frames (recovers faster when the hand turns); live video only")
     ap.add_argument("--min-hand-frac", type=float, default=0.5,
                     help="predict only if hands were seen in at least this share of the window")
     ap.add_argument("--stable", type=int, default=3,
@@ -157,8 +181,12 @@ def main():
     ap.add_argument("--headless", action="store_true", help="no window; print predictions")
     a = ap.parse_args()
 
-    skeleton = Skeleton(a.yolo, a.yolo_conf)
-    hands = vf.LandmarkDetector(a.hand_conf)
+    skeleton = Skeleton(a.yolo, a.yolo_conf, a.device)
+    print("Word model: TFLite on CPU (small model, CPU is fast enough)")
+    print("Hands: MediaPipe on CPU (MediaPipe Hands does not use CUDA on Linux)")
+    hands = vf.make_extractor(a.hand_conf, tracking=a.hand_tracking, track_conf=a.track_conf)
+    print("Hand mode:", "tracking" if a.hand_tracking else "per-frame detection")
+    print("Features:", "v2 (body-aware)" if vf.IS_V2 else "v1 (hands only)")
     words = None if a.no_words else WordModel(a.word_model, a.labels)
 
     src = int(a.source) if a.source.isdigit() else a.source
@@ -190,10 +218,10 @@ def main():
 
         # 2) hand features (MediaPipe) -- these feed the word model
         rgb = vf.to_rgb_small(frame)
-        hand_list = hands(rgb)
-        draw_hands(frame, hand_list)
-        buf.append(vf.frame_vector(hand_list))
-        hand_seen.append(len(hand_list) > 0)
+        vec, seen = hands(rgb)
+        buf.append(vec)
+        hand_seen.append(seen)
+        n_hands = int(seen)
 
         # 3) word prediction from the rolling window
         hands_frac = float(np.mean(hand_seen)) if hand_seen else 0.0
@@ -218,7 +246,7 @@ def main():
                 shown = last_shown[0][0] if last_shown else "(no sign)"
                 print(f"frame {n}: hands {hands_frac:.2f} -> {shown}")
 
-        put(frame, f"FPS {fps:4.1f} | hands {len(hand_list)} | body {'yes' if sk is not None else 'no'}", 25)
+        put(frame, f"FPS {fps:4.1f} | hands {'yes' if n_hands else 'no'} | body {'yes' if sk is not None else 'no'}", 25)
         if words is not None:
             if len(buf) < a.window:
                 put(frame, f"collecting frames {len(buf)}/{a.window}", 52, 0.6, (200, 200, 200))

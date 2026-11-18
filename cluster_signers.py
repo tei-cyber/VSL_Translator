@@ -2,7 +2,7 @@
 """
 cluster_signers.py -- recover signer identity from faces, then split by signer.
 
-    python cluster_signers.py --root datasets/positives/vsl_v2/raw/raw/online_sourced --out signers
+    python cluster_signers.py --root datasets/data/vsl_v2/raw/raw/online_sourced --out signers
 
 Input layout (online_sourced):
     <root>/train/<gloss>/<video or frame folder>
@@ -49,8 +49,14 @@ class FaceEmbedder:
         if root_dir:
             os.environ.setdefault("INSIGHTFACE_HOME", root_dir)
         from insightface.app import FaceAnalysis
-        self.app = FaceAnalysis(name=model_name, providers=["CPUExecutionProvider"])
-        self.app.prepare(ctx_id=-1, det_size=(det_size, det_size))
+        import onnxruntime as ort
+        # use the NVIDIA GPU when onnxruntime-gpu can see it, otherwise the CPU
+        avail = ort.get_available_providers()
+        use_gpu = "CUDAExecutionProvider" in avail
+        providers = (["CUDAExecutionProvider"] if use_gpu else []) + ["CPUExecutionProvider"]
+        self.app = FaceAnalysis(name=model_name, providers=providers)
+        self.app.prepare(ctx_id=0 if use_gpu else -1, det_size=(det_size, det_size))
+        print(f"face model on: {'GPU (CUDA)' if use_gpu else 'CPU'}  (providers: {avail})")
 
     def best_face(self, bgr, min_det=0.6, min_px=60):
         """Largest confident face in the frame -> (embedding 512 normalised, det_score, face_px, crop) or None."""
@@ -84,7 +90,16 @@ def word_entries(word_dir):
 
 
 def sample_frames(entry, k):
-    """Up to k evenly spaced BGR frames from a video file or a frame folder."""
+    """Up to k evenly spaced non-blank BGR frames from a video file or a frame folder (overlays skipped)."""
+    import vsl_features as vf
+    frames = vf.clip_frames(entry[1])
+    if not frames:
+        return []
+    idx = np.linspace(0, len(frames) - 1, min(k, len(frames))).round().astype(int)
+    return [frames[i] for i in np.unique(idx)]
+
+
+def _old_sample_frames(entry, k):
     kind, path, imgs = entry
     if kind == "frames":
         idx = np.linspace(0, len(imgs) - 1, min(k, len(imgs))).round().astype(int)
@@ -115,10 +130,14 @@ def sample_frames(entry, k):
     return [f for f in frames if f is not None]
 
 
-def video_face(entry, embedder, k, min_det, min_px):
-    """-> dict with the video's mean embedding and quality, or None if no usable face."""
+def video_face(entry, embedder, k, min_det, min_px, upscale=1):
+    """-> dict with the video's mean embedding and quality, or None if no usable face.
+    upscale > 1 enlarges small frames (e.g. 224 px clips) before face detection."""
     embs, dets, pxs, crops = [], [], [], []
     for frame in sample_frames(entry, k):
+        if upscale > 1:
+            h, w = frame.shape[:2]
+            frame = cv2.resize(frame, (w * upscale, h * upscale), interpolation=cv2.INTER_CUBIC)
         r = embedder.best_face(frame, min_det, min_px)
         if r is None:
             continue
@@ -183,7 +202,9 @@ def main():
     ap.add_argument("--out", default="signers")
     ap.add_argument("--frames-per-video", type=int, default=6)
     ap.add_argument("--min-det", type=float, default=0.6, help="face detector confidence")
-    ap.add_argument("--min-px", type=int, default=60, help="smallest face side in pixels")
+    ap.add_argument("--min-px", type=int, default=60, help="smallest face side in pixels (after upscaling)")
+    ap.add_argument("--upscale", type=int, default=4,
+                    help="enlarge frames before face detection (224 px clips have ~36 px faces; 4 gives ~150 px)")
     ap.add_argument("--cluster-thresh", type=float, default=0.6, help="cosine distance for 'same person'")
     ap.add_argument("--min-cluster", type=int, default=5, help="clusters smaller than this are flagged")
     ap.add_argument("--test-frac", type=float, default=0.20)
@@ -209,7 +230,7 @@ def main():
                 continue
             for entry in word_entries(wd):
                 rel = f"{split}/{wd.name}/{entry[1].name}"
-                info = video_face(entry, embedder, a.frames_per_video, a.min_det, a.min_px)
+                info = video_face(entry, embedder, a.frames_per_video, a.min_det, a.min_px, a.upscale)
                 records.append(dict(rel_path=rel, folder_split=split, gloss=wd.name, info=info))
     usable = [r for r in records if r["info"] is not None]
     print(f"videos {len(records)} | with a usable face {len(usable)} | no face {len(records) - len(usable)}")

@@ -2,7 +2,7 @@
 """
 build_no_sign.py -- build the 'no_sign' class: the signer is resting or moving without signing a word.
 
-    python build_no_sign.py --vsl-root datasets/positives/vsl_v2/processed/processed/frame_splited \
+    python build_no_sign.py --vsl-root datasets/data/vsl_v2/processed/processed/frame_splited \
         --jester-root datasets/negatives/jester --vocab vsl_seq/labels.json --out vsl_seq/nosign.npz
 
 Two sources, both as 32 x FEAT landmark sequences (the same format as the word data):
@@ -72,6 +72,13 @@ def frames_at(unit, idx):
     return out
 
 
+def seq_from_frames(frames, idx, det):
+    seq = np.zeros((vf.SEQ_LEN, vf.FEAT), np.float32)
+    for t, i in enumerate(idx):
+        seq[t], _ = det(vf.to_rgb_small(frames[int(i)]))
+    return seq
+
+
 def seq_from(unit, idx, det):
     frames = frames_at(unit, idx)
     seq = np.zeros((vf.SEQ_LEN, vf.FEAT), np.float32)
@@ -81,7 +88,7 @@ def seq_from(unit, idx, det):
         if bgr is None:
             continue
         got += 1
-        seq[t] = vf.frame_vector(det(vf.to_rgb_small(bgr)))
+        seq[t], _ = det(vf.to_rgb_small(bgr))
     return seq if got else None
 
 
@@ -124,7 +131,7 @@ def main():
     split_map = {}
     if a.split_csv:
         split_map = dict(pd.read_csv(a.split_csv)[["rel_path", "split"]].values)
-    det = vf.LandmarkDetector(a.det_conf)
+    det = vf.make_extractor(a.det_conf)
     out = {s: dict(X=[], vid=[]) for s in ["train", "val", "test"]}
 
     # ---- 1) VSL rest segments (start and end of each word video)
@@ -145,11 +152,12 @@ def main():
                         continue
                 else:
                     final = split
-                n = frame_count(unit)
+                good = vf.clip_frames(unit[1])          # non-blank frames only
+                n = len(good)
                 if n < MIN_FRAMES:
                     continue
                 for which in ["start", "end"]:
-                    seq = seq_from(unit, rest_indices(n, which), det)
+                    seq = seq_from_frames(good, rest_indices(n, which), det)
                     if seq is not None:
                         out[final]["X"].append(seq)
                         out[final]["vid"].append(md5(f"{rel}/{which}"))
@@ -180,7 +188,8 @@ def main():
                     final = "train"
                 else:
                     final = "val" if int(hashlib.md5(vid.encode()).hexdigest(), 16) % 2 == 0 else "test"
-                seq = seq_from(unit, vf.sample_indices(len(unit[2])), det)
+                good = vf.clip_frames(unit[1])
+                seq = seq_from_frames(good, vf.sample_indices(len(good)), det) if len(good) >= MIN_FRAMES else None
                 if seq is not None:
                     out[final]["X"].append(seq)
                     out[final]["vid"].append(f"jester_{vid}")
