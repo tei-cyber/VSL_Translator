@@ -1,18 +1,54 @@
+# Python environments & caches
 venv/
-.venv/
+.venv*/
 env/
-datasets/
-export_server/
-palm_edge/
-palm_data_cache/
-export_edge/
-palm_server
-archive_for_old_code/
 __pycache__/
+*.pyc
+
+# Local-only dictionary web app & compiled Android APKs (never push per VSL400 DUA)
+app_dict.py
+*.apk
+*.aab
+android_app/app/src/debug/assets/dict_clips/
+android_app/app/src/debug/assets/dict_index.json
+
+# Raw datasets, caches, videos, and DUA (never commit VSL400 data per DUA Sec. 4-6)
+datasets/
+v3_full/
+vsl400_front/
+vsl400_gpu_front/
+vsl400_gpu_sides/
+outputs/
+*.mp4
+*.webm
+*.mov
+*.avi
+*.npz
+docs/VSL400_Data_Usage_Agreement.*
+docs/log.md
+
+# Android Gradle, build outputs, and IDE metadata
+android_app/.gradle/
+android_app/.idea/
+android_app/.kotlin/
+android_app/build/
+android_app/app/build/
+android_app/local.properties
+
+# Large model binaries & consolidated local archive
+models/
+archive/
+archive_for_old_code/
 *.pt
-signers/
-vsl_seq_signer/
-v2*/
-base*/
-merge*/
-holistic*/
+*.keras
+*.tflite
+*.task
+
+# Editor lock files & local generated artifacts
+.~lock.*
+.DS_Store
+/reports/
+/signers/
+/vsl_seq_signer/
+/handoff.md
+/docs/handoff.md

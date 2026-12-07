@@ -1,0 +1,26 @@
+# VSL Translator — Tested on Python 3.11.16 (Linux x86_64, CUDA / OpenGL ES GPU)
+# System tools (install via OS package manager, not pip):
+#   - ffmpeg (libvpx VP8 WebM transcoding for browser video playback)
+#   - ollama + `ollama pull qwen2.5:3b` (optional Stage 2 LLM sentence translation)
+
+# Core ML & Landmark Extraction
+tensorflow==2.19.1
+keras==3.15.1
+mediapipe==0.10.18
+opencv-contrib-python==4.11.0.86
+numpy==1.26.4
+protobuf==4.25.3
+ml-dtypes==0.5.4
+pillow==13.0.0
+
+# Web UI & REST API (app.py)
+fastapi==0.165.0
+uvicorn==0.54.0
+python-multipart==0.0.34
+
+# Training, Metrics & Thesis Charts (train_and_prep/, benchmarks/)
+scikit-learn==1.9.1
+pandas==3.0.6
+matplotlib==3.11.2
+scipy==1.17.1
+tqdm==4.70.1
