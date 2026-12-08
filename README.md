@@ -4,7 +4,7 @@
 > - **Báo cáo (DOCX):** [docs/Nhóm 81.docx](docs/Nhóm%2081.docx)
 > - **Slide bảo vệ (PPTX):** [docs/Nhóm 81.pptx](docs/Nhóm%2081.pptx)
 > - **Model**: [VSL model](https://huggingface.co/TEiXDD/VSL_translator_models)
-> - **Video trình bày:** [Video](docs/Video trình bày.mp4)
+> - **Video trình bày:** [Video](docs/Video%2trình%2bày.mp4)
 
 Real-time and offline Vietnamese Sign Language (VSL) translator. Recognizes **400 Vietnamese words** from body-aware MediaPipe Tasks GPU landmarks (`Pose` + `Face` + `Hand` on OpenGL ES GPU) using a **1D-Conformer** architecture with strict **signer-held-out** evaluation.
 
