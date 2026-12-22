@@ -1,7 +1,7 @@
 # VSL Translator — Vietnamese Sign Language Recognition & Video Translation
 
 > **Tài liệu khóa luận:**
-> - **Báo cáo (DOCX):** [docs/Nhóm 81.docx](docs/Nhóm%2081.docx)
+> - **Báo cáo (DOCX):** [docs/Nhóm 81.docx](docs/Nhóm%2081_Cuốn%2Báo%@cáo.docx)
 > - **Slide bảo vệ (PPTX):** [docs/Nhóm 81.pptx](docs/Nhóm%2081.pptx)
 > - **Model**: [VSL model](https://huggingface.co/TEiXDD/VSL_translator_models)
 > - **Video trình bày:** [Video](docs/Video%2trình%2bày.mp4) | [Youtube](https://youtu.be/TMd5pyEvXnw)
