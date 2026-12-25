@@ -41,10 +41,4 @@ python app.py
 
 ---
 
-## Dataset Provenance & Licence Notice (`[TODO]`)
-
-> **Important — VSL400 Official Source, Access & Citation (`[TODO]`):**
 > - **Official VSL400 dataset:** *"A Multi-view Dataset for Vietnamese Word-Level Sign Language Recognition"* (Trung Nguyen Quoc, Khoi Pham Dang, Viet Truong Duy, Vinh Truong Hoang, Matěj Šindelář, & Petr Bilik — *Scientific Data*; Zenodo DOI: `https://doi.org/10.5281/zenodo.17943573`, 74,259 clips, 400 words, 3 views).
-> - Raw videos on Zenodo are distributed under **controlled access** (requiring a Data Usage Agreement).
-> - The local copy used during development (`datasets/data/vsl_v2/raw/raw/VSL400`) came from an unattributed third-party Kaggle mirror ([`nguyenanfms/vsl-vietnamese-sign-language-v2`](https://www.kaggle.com/datasets/nguyenanfms/vsl-vietnamese-sign-language-v2); several similar unlabelled mirrors exist on Kaggle).
-> - **Before thesis submission or publication:** request official academic access via Zenodo (`10.5281/zenodo.17943573`), cite the official VSL400 paper, and do **not** redistribute raw VSL400 videos publicly.
